@@ -21,10 +21,15 @@ struct UnlockView: View {
                         Button(L("Wieder sperren", "Block Again")) { model.relock(unlock) }.buttonStyle(ArcButtonStyle(kind: .quiet))
                     }.arcCard(padding: 12)
                 }
+                ForEach(model.activeSessions.filter { $0.protection != nil }) { session in
+                    ProtectedSessionCard(model: model, session: session)
+                }
                 if model.isHard {
                     state(icon: "lock.fill", title: L("Hard Mode läuft", "Hard Mode is on"), detail: L("Bis \(model.hardEndText) ist Entsperren aus. Den Notausgang findest du unter Fokus.", "Unlocking is off until \(model.hardEndText). The emergency exit is on the Focus page."))
                 } else if !model.hasBlocks {
                     state(icon: "checkmark.circle", title: L("Gerade ist nichts gesperrt", "Nothing is blocked right now"), detail: L("Sobald eine Sitzung läuft, kannst du hier etwas freigeben.", "Once a session runs, you can free something here."))
+                } else if !model.activeSessions.contains(where: { $0.protection == nil }) {
+                    EmptyView()
                 } else if used >= settings.dailyLimit {
                     state(icon: "hand.raised", title: L("Tageslimit erreicht", "Daily limit reached"), detail: L("Du hast heute \(used)× entsperrt. Morgen geht es wieder.", "You unlocked \(used)× today. Try again tomorrow."))
                 } else {
@@ -91,5 +96,34 @@ struct UnlockView: View {
             Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Arc.secondary)
             content()
         }
+    }
+}
+
+struct ProtectedSessionCard: View {
+    let model: ZoneModel
+    let session: FocusSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(session.name, systemImage: "lock.shield").font(.headline)
+            Text(L("Geschützt bis ", "Protected until ") + session.endsAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.callout).foregroundStyle(Arc.secondary)
+            if let window = session.protection?.window {
+                let waiting = session.protection?.readyAt
+                let open = session.isPaused(at: model.now)
+                if let end = waiting ?? (open ? session.pausedUntil : nil) {
+                    Text((open ? L("Offen für ", "Access remaining · ") : L("Wartezeit · ", "Wait remaining · "))
+                         + Countdown.text(until: end, now: model.now)).monospacedDigit()
+                } else {
+                    Text(L("Nach \(window.waitMinutes) Minuten wird nur diese Liste für \(window.openMinutes) Minuten freigegeben.",
+                           "After a \(window.waitMinutes)-minute wait, this list opens for \(window.openMinutes) minutes. Other lists stay blocked."))
+                }
+                Button(open ? L("Wieder sperren", "Block again") : waiting != nil ? L("Abbrechen", "Cancel wait") : L("Wartezeit starten", "Start wait")) {
+                    model.changeWindow(session)
+                }.buttonStyle(ArcButtonStyle(kind: .primary)).disabled(model.isHard)
+            } else {
+                Text(L("Keine Pausen.", "No breaks for this list.")).foregroundStyle(Arc.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).arcCard()
     }
 }

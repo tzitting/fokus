@@ -129,7 +129,7 @@ final class BrowserBlocker {
         policy.update(document, enabled: enabled)
         ticks += 1
         guard enabled else { return }
-        let enforce = !EffectiveRules(document: document, at: Date()).domains.isEmpty
+        let enforce = EffectiveRules(document: document, at: Date()).hasWebsites
         guard enforce || ticks % 5 == 1 else { return }
         // The page picks its language from the query; the blocked host follows in the fragment.
         let page = Bundle.main.url(forResource: "Blocked", withExtension: "html").map { $0.absoluteString + (AppLanguage.isEnglish ? "?lang=en" : "") }

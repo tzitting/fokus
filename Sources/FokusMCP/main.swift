@@ -1,7 +1,24 @@
 import Foundation
 import ZoneCore
 
-// A read-only MCP server over stdio. Claude asks for Fokus data; nothing here changes it.
+// Read-only by default. Opt-in changes go through the running app.
+let controlEnabled = ProcessInfo.processInfo.environment["FOKUS_CONTROL"] == "1" && ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"] == nil
+
+func control(_ request: SessionControl) throws -> Any {
+    guard controlEnabled, let port = CFMessagePortCreateRemote(nil, (bundleID + ".session-control") as CFString) else {
+        throw ToolError(message: "Open Fokus with session control enabled and verify the bundle ID.")
+    }
+    let data = try JSONEncoder().encode(request)
+    var reply: Unmanaged<CFData>?
+    let code = CFMessagePortSendRequest(port, 1, data as CFData, 1, 4, CFRunLoopMode.defaultMode.rawValue, &reply)
+    guard code == 0, let reply,
+          let result = try JSONSerialization.jsonObject(with: reply.takeRetainedValue() as Data) as? [String: Any] else {
+        throw ToolError(message: "No confirmation from Fokus. Check live status before retrying.")
+    }
+    if let error = result["error"] as? String { throw ToolError(message: error) }
+    return result
+}
+
 
 let dataDirectory: URL = {
     if let custom = ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"], !custom.isEmpty { return URL(fileURLWithPath: custom) }
@@ -237,7 +254,7 @@ let dateRange: [String: Any] = [
 ]
 
 /// `legacy` is the German name from before 0.3, still accepted so existing setups keep working.
-let tools: [(name: String, legacy: String, description: String, schema: [String: Any], run: ([String: Any]) throws -> Any)] = [
+var tools: [(name: String, legacy: String, description: String, schema: [String: Any], run: ([String: Any]) throws -> Any)] = [
     ("fokus_today", "fokus_heute", "Today's screen time from the Mac app Fokus: totals, focus score, hour by hour, categories, top apps and websites, running focus sessions, unlocks and blocked attempts.",
      ["type": "object", "properties": [:]], today),
     ("fokus_usage", "fokus_nutzung", "Screen time for a date range: totals, each day, categories, top apps and websites, distraction by hour of day.", dateRange, usageRange),
@@ -253,10 +270,25 @@ let tools: [(name: String, legacy: String, description: String, schema: [String:
         "website": ["type": "string", "description": "Optional, e.g. youtube.com"]]], pageTitles),
 ]
 
+if controlEnabled {
+    tools.append(("fokus_status", "fokus_status", "Running sessions, IDs, browser permissions and blocking readiness from the live app.",
+                  ["type": "object", "properties": [:]], { _ in try control(.init(.status)) }))
+    tools.append(("fokus_start_session", "fokus_start_session", "Start a separate flexible domain block only when explicitly requested.",
+                  ["type": "object", "properties": ["domains": ["type": "array", "items": ["type": "string"], "minItems": 1, "maxItems": 25],
+                   "minutes": ["type": "integer", "minimum": 1, "maximum": 240]], "required": ["domains", "minutes"], "additionalProperties": false],
+                  { args in
+                      guard let number = args["minutes"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { throw SessionControl.Failure.invalid }
+                      return try control(.init(.start, domains: args["domains"] as? [String], minutes: number as? Int))
+                  }))
+    tools.append(("fokus_stop_session", "fokus_stop_session", "End only a flexible MCP session by ID, on explicit request.",
+                  ["type": "object", "properties": ["session_id": ["type": "string"]], "required": ["session_id"], "additionalProperties": false],
+                  { args in try control(.init(.stop, sessionID: args["session_id"] as? String)) }))
+}
+
 // MARK: Guidance for the model
 
 let instructions = """
-Fokus is a local macOS app that blocks distracting websites and apps and records screen time. This server gives read-only access to its data. You cannot start sessions, change block lists or unlock anything; suggest the change and tell the user where to make it in the app (Focus, Block Lists, Schedules, Unlock, Categories, Settings).
+Fokus is a local macOS app that blocks distracting websites and apps and records screen time. \(controlEnabled ? "Use fokus_status to check live state. Only start or stop MCP sessions on explicit request." : "This server is read-only.") You cannot edit saved lists, unlock protected sessions or change schedules.
 
 What you can see:
 - fokus_today: today so far, hour by hour, plus running sessions, Hard Mode, unlocks and blocked attempts.
@@ -333,7 +365,7 @@ func handle(_ request: [String: Any]) {
     case "ping": reply([String: Any]())
     case "tools/list":
         reply(["tools": tools.map { ["name": $0.name, "description": $0.description, "inputSchema": $0.schema,
-                                     "annotations": ["readOnlyHint": true]] }])
+                                     "annotations": ["readOnlyHint": !["fokus_start_session", "fokus_stop_session"].contains($0.name)]] }])
     case "tools/call":
         guard let name = params["name"] as? String, let tool = tools.first(where: { $0.name == name || $0.legacy == name }) else {
             fail(-32602, "Unknown tool"); return

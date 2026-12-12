@@ -18,9 +18,7 @@ public final class BrowserPolicy: @unchecked Sendable {
               ["http", "https"].contains(scheme), let host = url.host else { return false }
         return lock.withLock {
             guard enabled else { return false }
-            var current = document
-            SessionEngine.materialize(&current, at: date)
-            return EffectiveRules(document: current, at: date).blocks(host: host)
+            return EffectiveRules(document: document, at: date).blocks(host: host, path: url.standardized.path)
         }
     }
 }

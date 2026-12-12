@@ -83,6 +83,7 @@ public struct FocusSession: Codable, Equatable, Identifiable, Sendable {
     public var pausesUsed: Int
     public var pausedUntil: Date?
     public var stoppedAt: Date?
+    public var protection: Protection?
 
     public init(id: String = UUID().uuidString, name: String, blockList: BlockList,
                 startsAt: Date, endsAt: Date, options: SessionOptions = SessionOptions(), scheduleID: UUID? = nil) {
@@ -107,7 +108,7 @@ public struct FocusSession: Codable, Equatable, Identifiable, Sendable {
     public var pausesRemaining: Int { max(0, options.pause.allowance - pausesUsed) }
 
     /// Scheduled and locked sessions run until their end; only their pauses are available.
-    public var isStrict: Bool { scheduleID != nil || options.mode == .locked }
+    public var isStrict: Bool { protection != nil || scheduleID != nil || options.mode == .locked }
 }
 
 /// A short, self-expiring release. `domain == nil` releases everything, apps included.

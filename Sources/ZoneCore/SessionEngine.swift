@@ -62,6 +62,7 @@ public enum SessionEngine {
     public static func materialize(_ document: inout ZoneDocument, at now: Date,
                                    calendar: Calendar = .autoupdatingCurrent) {
         document.sessions.removeAll { $0.endsAt <= now }
+        advanceWindows(&document, at: now)
         document.temporaryUnlocks.removeAll { $0.until <= now }
         document.unlockEntries.removeAll { now.timeIntervalSince($0.date) > 30 * 86400 }
         if let hard = document.hardMode, hard.until <= now { document.hardMode = nil }
@@ -124,6 +125,7 @@ public enum SessionEngine {
         document.sessions.append(session)
         document.temporaryUnlocks.removeAll()
         document.hardMode = HardMode(until: session.endsAt, sessionID: session.id)
+        advanceWindows(&document, at: now)
     }
 
     /// The emergency exit. The caller enforces the long wait.
@@ -136,7 +138,7 @@ public enum SessionEngine {
 
     public static func pause(_ session: inout FocusSession, at now: Date) throws {
         guard session.isActive(at: now), !session.isPaused(at: now) else { throw ZoneError.inactiveSession }
-        guard session.pausesRemaining > 0 else { throw ZoneError.noPauses }
+        guard session.protection == nil, session.pausesRemaining > 0 else { throw ZoneError.noPauses }
         session.pausesUsed += 1
         session.pausedUntil = min(session.endsAt, now.addingTimeInterval(Double(session.options.pause.minutes) * 60))
     }
@@ -157,20 +159,32 @@ public struct EffectiveRules: Equatable, Sendable {
     /// Blocked domains' subdomains that stay open, plus anything temporarily unlocked.
     public var exceptions: Set<String>
 
+    private var lists: [FocusSession]
+    private var unlocked: [String]
+    public var hasWebsites: Bool { !domains.isEmpty || lists.contains { !($0.protection?.blockedPaths.isEmpty ?? true) } }
+
     public init(document: ZoneDocument, at now: Date, calendar: Calendar = .autoupdatingCurrent) {
-        let sessions = SessionEngine.activeSessions(in: document, at: now, calendar: calendar).filter { !$0.isPaused(at: now) }
+        let sessions = SessionEngine.activeSessions(in: document, at: now, calendar: calendar)
         let unlocks = SessionEngine.isHard(document, at: now) ? [] : document.temporaryUnlocks.filter { $0.until > now }
-        guard !unlocks.contains(where: { $0.domain == nil }) else {
-            domains = []; applicationIDs = []; exceptions = []
-            return
-        }
-        domains = Set(sessions.flatMap { $0.blockList.domains + ($0.blockList.blocksEverything ? [DomainRule.everything] : []) })
-        applicationIDs = Set(sessions.flatMap { $0.blockList.apps.map(\.bundleID) })
-        exceptions = Set(sessions.flatMap { $0.blockList.exceptions } + unlocks.compactMap(\.domain))
+        let all = unlocks.contains { $0.domain == nil }
+        lists = sessions.filter { !$0.isPaused(at: now) && (!all || $0.protection != nil) }
+        unlocked = unlocks.compactMap(\.domain)
+        domains = Set(lists.flatMap { $0.blockList.domains + ($0.blockList.blocksEverything ? [DomainRule.everything] : []) })
+        applicationIDs = Set(lists.flatMap { $0.blockList.apps.map(\.bundleID) })
+        exceptions = Set(lists.flatMap { $0.blockList.exceptions } + unlocked)
     }
 
-    public func blocks(host: String) -> Bool {
-        domains.contains { DomainRule.matches(host: host, domain: $0) }
-            && !exceptions.contains { DomainRule.matches(host: host, domain: $0) }
+    public func blocks(host: String, path: String = "") -> Bool {
+        func matches(_ domain: String) -> Bool { DomainRule.matches(host: host, domain: domain) }
+        func matchesPath(_ rule: String) -> Bool { Protection.matches(rule, host: host, path: path) }
+        // Exceptions belong to one list. A second session must never weaken an existing block.
+        return lists.contains { session in
+            let list = session.blockList
+            if session.protection == nil && unlocked.contains(where: matches) { return false }
+            if list.exceptions.contains(where: matches) { return false }
+            if session.protection?.allowedPaths.contains(where: matchesPath) == true { return false }
+            return list.blocksEverything || list.domains.contains(where: matches)
+                || session.protection?.blockedPaths.contains(where: matchesPath) == true
+        }
     }
 }

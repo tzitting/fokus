@@ -80,6 +80,7 @@ final class ZoneModel {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var ticks = 0
+    @ObservationIgnored private var control: SessionControlPort?
 
     init() {
         let tracker = UsageTracker(browsers: browsers)
@@ -112,6 +113,12 @@ final class ZoneModel {
         blocker.onFailure = { [weak self] name in self?.appBlockFailure = L("\(name) ließ sich nicht schließen.", "\(name) could not be closed.") }
         tick()
         if websiteMode == .network { filter.update(document) }
+        if UserDefaults.standard.bool(forKey: "enableSessionControl") && ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"] == nil {
+            control = SessionControlPort { [weak self] request in
+                guard let self else { throw SessionControl.Failure.unavailable }
+                return try self.handleControl(request)
+            }
+        }
         let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -138,7 +145,9 @@ final class ZoneModel {
 
     var activeUnlocks: [TemporaryUnlock] { document.temporaryUnlocks.filter { $0.until > now } }
     var blockedTargets: [String] {
-        let rules = EffectiveRules(document: document, at: now)
+        var regular = document
+        regular.sessions.removeAll { $0.protection != nil }
+        let rules = EffectiveRules(document: regular, at: now)
         return rules.domains.filter { domain in domain != DomainRule.everything && !rules.exceptions.contains(domain) }.sorted()
     }
     var hasBlocks: Bool {
@@ -164,6 +173,20 @@ final class ZoneModel {
         attempts = attempts.filter { $0.key >= Self.dayKey(Date().addingTimeInterval(-30 * 86400)) }
         attempts[key, default: [:]][host, default: 0] += 1
         UserDefaults.standard.set(attempts, forKey: "blockedAttempts")
+    }
+
+    func changeWindow(_ session: FocusSession) {
+        var next = document
+        guard let i = next.sessions.firstIndex(where: { $0.id == session.id }) else { return }
+        do {
+            if next.sessions[i].protection?.readyAt != nil || next.sessions[i].isPaused(at: Date()) {
+                next.sessions[i].protection?.readyAt = nil
+                next.sessions[i].pausedUntil = nil
+            } else {
+                try SessionEngine.requestWindow(&next, id: session.id, at: Date())
+            }
+            if commit(next) { tick() }
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func beginUnlock() { unlockReadyAt = Date().addingTimeInterval(unlockDelay) }
@@ -238,9 +261,14 @@ final class ZoneModel {
     }
     /// Time until blocking fully ends, or until the earliest pause ends when every session is paused.
     var menuTitle: String {
-        let focusing = activeSessions.filter { !$0.isPaused(at: now) }
+        let shortSessions = activeSessions.filter { $0.protection == nil }
+        if shortSessions.isEmpty {
+            let change = activeSessions.compactMap { $0.protection?.readyAt ?? $0.pausedUntil }.filter { $0 > now }.min()
+            return change.map { Self.shortDuration($0.timeIntervalSince(now)) } ?? ""
+        }
+        let focusing = shortSessions.filter { !$0.isPaused(at: now) }
         let until = focusing.isEmpty
-            ? activeSessions.map { min($0.pausedUntil ?? $0.endsAt, $0.endsAt) }.min()
+            ? shortSessions.map { min($0.pausedUntil ?? $0.endsAt, $0.endsAt) }.min()
             : focusing.map(\.endsAt).max()
         return until.map { Self.shortDuration($0.timeIntervalSince(now)) } ?? ""
     }
@@ -336,6 +364,26 @@ final class ZoneModel {
         browsers.update(document, enabled: websiteMode == .browser)
         ticks += 1
         if ticks % 5 == 0 && websiteMode == .network { Task { await filter.refresh() } }
+    }
+
+    private func handleControl(_ request: SessionControl) throws -> [String: Any] {
+        guard !storageFailed else { throw CocoaError(.fileReadCorruptFile) }
+        var next = document
+        let id = try request.apply(to: &next, at: Date(), ready: websiteBlockingReady)
+        if next != document {
+            guard commit(next) else { throw CocoaError(.fileWriteUnknown) }
+            tick()
+        }
+        let sessions = activeSessions.map { session -> [String: Any] in
+            ["id": session.id, "name": session.name, "ends_at": session.endsAt.ISO8601Format(),
+             "paused": session.isPaused(at: now), "protected": session.protection != nil,
+             "websites": session.blockList.domains.count, "apps": session.blockList.apps.count,
+             "path_rules": session.protection?.blockedPaths.count ?? 0]
+        }
+        var result: [String: Any] = ["sessions": sessions, "browser_access": browsers.access.mapValues { $0.description },
+                                     "website_blocking_ready": websiteBlockingReady, "degraded": blockingIsDegraded]
+        if let id { result["session_id"] = id }
+        return result
     }
 
     func startQuickSession() {

@@ -14,7 +14,11 @@ struct FocusView: View {
                            : L("Läuft gerade. Gesperrtes leitet Chrome auf eine Fokus-Seite um.", "Running. Blocked pages redirect to a Fokus page."))
                 BlockingNotice(model: model)
                 ForEach(model.activeSessions) { session in
-                    RunningSessionCard(session: session, model: model)
+                    if session.protection != nil {
+                        ProtectedSessionCard(model: model, session: session)
+                    } else {
+                        RunningSessionCard(session: session, model: model)
+                    }
                 }
                 if model.availableLists.isEmpty {
                     FirstListPrompt(model: model).frame(maxWidth: .infinity).padding(.vertical, 40)

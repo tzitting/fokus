@@ -1,5 +1,7 @@
 # Fokus
 
+**Fork features** — [Opt-in MCP session control and protected sessions](docs/session-control.md). Build from source for these features. The download below is the upstream app.
+
 **A local website blocker and screen time tracker for macOS.** Fokus blocks distracting sites in Chrome, Safari and Edge without a browser extension, and shows you where your time on the Mac actually goes, per app and per website, hour by hour. No account, no cloud, no subscription. Everything stays on your Mac.
 
 It also ships an MCP server, so Claude (or any MCP client) can read your usage data and answer questions like "When do I lose focus during the week?".
@@ -48,7 +50,7 @@ Requires macOS 15 or later. One download for Apple Silicon and Intel Macs. Insta
 
 ## Talk to Claude about your screen time
 
-Fokus includes a read-only MCP server (`fokus-mcp`). It tells the agent what it can see and how to read the numbers, so there is nothing to explain first.
+By default, Fokus runs a read-only MCP server (`fokus-mcp`). It tells the agent what it can see and how to read the numbers, so there is nothing to explain first.
 
 | Tool | What it returns |
 |---|---|
