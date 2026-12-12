@@ -27,7 +27,9 @@ targets:
     type: application
     platform: macOS
     sources:
-      - Sources/Zone
+      - path: Sources/Zone
+        excludes:
+          - Local/LocalFilter.swift
       - Shared
       - Resources/Zone.icns
       - Resources/Blocked.html

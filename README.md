@@ -1,6 +1,15 @@
 # Fokus
 
-**Fork features** — [Opt-in MCP session control and protected sessions](docs/session-control.md). Build from source for these features. The download below is the upstream app.
+**This fork includes a [local CLI](docs/cli.md), protected sessions and [optional MCP control](docs/session-control.md).** Build from source for these features. The download below is the upstream app.
+
+```sh
+./scripts/install-cli.sh
+fokus status
+fokus usage --last 7d
+fokus block example.org --duration 25m
+```
+
+The CLI uses the running app for live commands and reads activity reports directly from disk. See the [setup guide](docs/cli.md#install-or-update) for the app preference and permissions.
 
 **A local website blocker and screen time tracker for macOS.** Fokus blocks distracting sites in Chrome, Safari and Edge without a browser extension, and shows you where your time on the Mac actually goes, per app and per website, hour by hour. No account, no cloud, no subscription. Everything stays on your Mac.
 

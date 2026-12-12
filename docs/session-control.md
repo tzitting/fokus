@@ -1,12 +1,12 @@
 # Local session control
 
-The fork keeps the six analytics tools available by default. It adds three opt-in tools for the locally built Mac app. The published upstream DMG does not include them.
+The [local CLI](cli.md) can use the app directly. For other AI clients, the optional MCP integration keeps the six analytics tools available by default. It adds three opt-in tools for the locally built Mac app. The published upstream DMG does not include them.
 
 ## Setup
 
 1. Choose a bundle identifier and save it in the ignored file `.fokus-local` as `FOKUS_BUNDLE_ID=local.example.fokus`.
 2. Run `defaults write local.example.fokus enableSessionControl -bool true` with your chosen ID, then build and launch with `./scripts/install-local.sh`. This script replaces the copy in Applications and installs a login agent. Back up existing data before switching builds.
-3. Allow browser automation for each browser you use. Use a trusted local MCP client with the following server entry, substituting the same bundle ID.
+3. Allow browser automation for each browser you use. For MCP only, use a trusted local MCP client with the following server entry, substituting the same bundle ID.
 
 ```json
 {
@@ -21,6 +21,8 @@ The fork keeps the six analytics tools available by default. It adds three opt-i
   }
 }
 ```
+
+A local MCP client launches the executable on demand and exchanges JSON-RPC messages through standard input and output. There is no network endpoint for remote clients.
 
 For analytics only, omit `FOKUS_CONTROL`. To disable the app's listener, set the app preference to false and restart the app. Demo data directories disable control.
 

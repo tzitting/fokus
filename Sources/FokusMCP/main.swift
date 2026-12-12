@@ -5,20 +5,9 @@ import ZoneCore
 let controlEnabled = ProcessInfo.processInfo.environment["FOKUS_CONTROL"] == "1" && ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"] == nil
 
 func control(_ request: SessionControl) throws -> Any {
-    guard controlEnabled, let port = CFMessagePortCreateRemote(nil, (bundleID + ".session-control") as CFString) else {
-        throw ToolError(message: "Open Fokus with session control enabled and verify the bundle ID.")
-    }
-    let data = try JSONEncoder().encode(request)
-    var reply: Unmanaged<CFData>?
-    let code = CFMessagePortSendRequest(port, 1, data as CFData, 1, 4, CFRunLoopMode.defaultMode.rawValue, &reply)
-    guard code == 0, let reply,
-          let result = try JSONSerialization.jsonObject(with: reply.takeRetainedValue() as Data) as? [String: Any] else {
-        throw ToolError(message: "No confirmation from Fokus. Check live status before retrying.")
-    }
-    if let error = result["error"] as? String { throw ToolError(message: error) }
-    return result
+    guard controlEnabled else { throw ToolError(message: "Session control is disabled.") }
+    return try JSONSerialization.jsonObject(with: ControlClient.send(request, bundleID: bundleID))
 }
-
 
 let dataDirectory: URL = {
     if let custom = ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"], !custom.isEmpty { return URL(fileURLWithPath: custom) }
